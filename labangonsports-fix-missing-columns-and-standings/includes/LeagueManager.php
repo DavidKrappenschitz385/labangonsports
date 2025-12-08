@@ -100,6 +100,9 @@ class LeagueManager {
             // 3. Recalculate standings for the entire league
             $this->recalculateLeagueStandings($league_id);
 
+            // 4. Check if phase is complete (e.g. Round Robin)
+            $this->checkPhaseCompletion($league_id);
+
             $this->db->commit();
             return true;
         } catch (Exception $e) {
@@ -141,10 +144,13 @@ class LeagueManager {
         $stmt->bindParam(':league_id', $league_id);
         $stmt->execute();
 
-        // 2. Fetch all completed matches for this league
+        // 2. Fetch all completed matches for this league (Round Robin only)
+        // Note: We use stage IS NULL for backward compatibility or explicit 'round_robin'
         $matches_query = "SELECT home_team_id, away_team_id, home_score, away_score
                           FROM matches
-                          WHERE league_id = :league_id AND status = 'completed'";
+                          WHERE league_id = :league_id
+                          AND status = 'completed'
+                          AND (stage = 'round_robin' OR stage IS NULL)";
         $stmt = $this->db->prepare($matches_query);
         $stmt->bindParam(':league_id', $league_id);
         $stmt->execute();
@@ -327,6 +333,139 @@ class LeagueManager {
 
     public function generateDoubleElimination($teams) {
         return "Double Elimination Logic Here";
+    }
+
+    /**
+     * Check if the current phase is completed and update status if so.
+     */
+    public function checkPhaseCompletion($league_id) {
+        // Get league phase
+        $query = "SELECT current_phase FROM leagues WHERE id = :league_id";
+        $stmt = $this->db->prepare($query);
+        $stmt->bindParam(':league_id', $league_id);
+        $stmt->execute();
+        $league = $stmt->fetch(PDO::FETCH_ASSOC);
+
+        if (!$league) return;
+
+        $phase = $league['current_phase'] ?? 'round_robin';
+
+        if ($phase == 'round_robin') {
+            // Check if there are any scheduled/in_progress matches for round_robin
+            $query = "SELECT COUNT(*) FROM matches
+                      WHERE league_id = :league_id
+                      AND (stage = 'round_robin' OR stage IS NULL)
+                      AND status != 'completed' AND status != 'cancelled'";
+            $stmt = $this->db->prepare($query);
+            $stmt->bindParam(':league_id', $league_id);
+            $stmt->execute();
+            $remaining = $stmt->fetchColumn();
+
+            if ($remaining == 0) {
+                // Round Robin Finished!
+                // Update league phase
+                $update = "UPDATE leagues SET current_phase = 'round_robin_completed' WHERE id = :league_id";
+                $stmt = $this->db->prepare($update);
+                $stmt->bindParam(':league_id', $league_id);
+                $stmt->execute();
+
+                // Optionally verify if any matches actually existed to avoid premature completion of empty league
+                // But normally matches are generated at start.
+            }
+        }
+    }
+
+    /**
+     * Generate Playoff Matches
+     * Automatically selects Top 4 (Semifinals) or Top 2 (Finals) based on availability.
+     */
+    public function generatePlayoffs($league_id) {
+        // 1. Get Standings
+        $standings = $this->getStandings($league_id);
+
+        if (count($standings) < 2) {
+            throw new Exception("Not enough teams for playoffs.");
+        }
+
+        // Determine Playoff Format
+        // If >= 4 teams, do Semifinals (1 vs 4, 2 vs 3)
+        // Else (2-3 teams), do Finals (1 vs 2)
+
+        $matches = [];
+        $round_num = 1; // 1 for semis, 2 for finals usually, but let's store logic
+
+        if (count($standings) >= 4) {
+            // Semifinals
+            // Match 1: 1st vs 4th
+            $matches[] = [
+                'round' => 1, // Semifinals
+                'match_num' => 1,
+                'home_team_id' => $standings[0]['id'],
+                'away_team_id' => $standings[3]['id'],
+                'stage' => 'semifinals'
+            ];
+            // Match 2: 2nd vs 3rd
+            $matches[] = [
+                'round' => 1, // Semifinals
+                'match_num' => 2,
+                'home_team_id' => $standings[1]['id'],
+                'away_team_id' => $standings[2]['id'],
+                'stage' => 'semifinals'
+            ];
+
+            // Note: Winners proceed to Finals. We can't generate finals yet.
+            $next_phase = 'playoffs';
+
+        } else {
+            // Finals
+            $matches[] = [
+                'round' => 2, // Finals
+                'match_num' => 1,
+                'home_team_id' => $standings[0]['id'],
+                'away_team_id' => $standings[1]['id'],
+                'stage' => 'finals'
+            ];
+            $next_phase = 'playoffs';
+        }
+
+        // Save Matches
+        try {
+            $this->db->beginTransaction();
+
+            $insert_query = "INSERT INTO matches (league_id, home_team_id, away_team_id, round, match_num, match_date, status, stage)
+                             VALUES (:league_id, :home_team_id, :away_team_id, :round, :match_num, :match_date, 'scheduled', :stage)";
+            $stmt = $this->db->prepare($insert_query);
+
+            $match_date = new DateTime();
+            $match_date->add(new DateInterval('P1D')); // Start tomorrow
+            $match_date->setTime(14, 0);
+
+            foreach ($matches as $m) {
+                $stmt->bindParam(':league_id', $league_id);
+                $stmt->bindParam(':home_team_id', $m['home_team_id']);
+                $stmt->bindParam(':away_team_id', $m['away_team_id']);
+                $stmt->bindParam(':round', $m['round']);
+                $stmt->bindParam(':match_num', $m['match_num']);
+                $stmt->bindParam(':match_date', $match_date->format('Y-m-d H:i:s'));
+                $stmt->bindParam(':stage', $m['stage']);
+                $stmt->execute();
+
+                $match_date->add(new DateInterval('PT3H'));
+            }
+
+            // Update League Phase
+            $update = "UPDATE leagues SET current_phase = 'playoffs' WHERE id = :league_id";
+            $up_stmt = $this->db->prepare($update);
+            $up_stmt->bindParam(':league_id', $league_id);
+            $up_stmt->execute();
+
+            $this->db->commit();
+            return true;
+
+        } catch (Exception $e) {
+            $this->db->rollBack();
+            throw $e;
+        }
     }
 }
 ?>
