@@ -39,6 +39,7 @@ CREATE TABLE `leagues` (
   `rules` text DEFAULT NULL,
   `status` enum('draft','open','closed','active','completed') DEFAULT 'draft',
   `approval_required` tinyint(1) DEFAULT 0,
+  `current_phase` enum('round_robin','round_robin_completed','playoffs','completed') DEFAULT 'round_robin',
   `created_by` int(11) NOT NULL,
   `created_at` timestamp NOT NULL DEFAULT current_timestamp()
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
@@ -75,6 +76,7 @@ CREATE TABLE `matches` (
   `league_id` int(11) NOT NULL,
   `home_team_id` int(11) NOT NULL,
   `away_team_id` int(11) NOT NULL,
+  `stage` enum('round_robin','semifinals','finals') DEFAULT 'round_robin',
   `round` int(11) DEFAULT NULL,
   `match_num` int(11) DEFAULT NULL,
   `venue_id` int(11) DEFAULT NULL,

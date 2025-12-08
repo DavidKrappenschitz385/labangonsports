@@ -37,13 +37,20 @@ if (count($teams) < 2) {
     redirect('view_league.php?id=' . $league_id);
 }
 
+// Check phase
+$current_phase = $league['current_phase'] ?? 'round_robin';
+if ($current_phase != 'round_robin') {
+    showMessage("Cannot generate round robin matches in current phase ($current_phase).", "error");
+    redirect('view_league.php?id=' . $league_id);
+}
+
 // Check if matches already exist for this league
-$check_matches_query = "SELECT COUNT(*) FROM matches WHERE league_id = :league_id";
+$check_matches_query = "SELECT COUNT(*) FROM matches WHERE league_id = :league_id AND (stage = 'round_robin' OR stage IS NULL)";
 $check_stmt = $db->prepare($check_matches_query);
 $check_stmt->bindParam(':league_id', $league_id);
 $check_stmt->execute();
 if ($check_stmt->fetchColumn() > 0) {
-    showMessage("A schedule has already been generated for this league.", "error");
+    showMessage("A Round Robin schedule has already been generated for this league.", "error");
     redirect('view_league.php?id=' . $league_id);
 }
 
@@ -55,14 +62,16 @@ $generated_matches = $leagueManager->generateRoundRobin($teams);
 try {
     $db->beginTransaction();
 
-    $insert_query = "INSERT INTO matches (league_id, home_team_id, away_team_id, round, match_num, match_date, status)
-                     VALUES (:league_id, :home_team_id, :away_team_id, :round, :match_num, :match_date, 'scheduled')";
+    $insert_query = "INSERT INTO matches (league_id, home_team_id, away_team_id, round, match_num, match_date, status, stage)
+                     VALUES (:league_id, :home_team_id, :away_team_id, :round, :match_num, :match_date, 'scheduled', :stage)";
     $insert_stmt = $db->prepare($insert_query);
 
     // Stagger match times, e.g., starting today, 2 matches per day
     $match_date = new DateTime();
     $match_date->setTime(10, 0); // First match at 10 AM
     $matches_today = 0;
+
+    $stage = 'round_robin';
 
     foreach ($generated_matches as $match) {
         $home_team_id = $match['teamA']['id'];
@@ -74,6 +83,7 @@ try {
         $insert_stmt->bindParam(':round', $match['round']);
         $insert_stmt->bindParam(':match_num', $match['match_num']);
         $insert_stmt->bindParam(':match_date', $match_date->format('Y-m-d H:i:s'));
+        $insert_stmt->bindParam(':stage', $stage);
         $insert_stmt->execute();
 
         // Schedule next match

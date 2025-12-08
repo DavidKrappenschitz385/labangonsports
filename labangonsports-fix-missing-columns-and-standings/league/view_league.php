@@ -738,9 +738,37 @@ $can_register = !$user_team && !$pending_request && !$is_full && !$deadline_pass
                     <a href="../match/schedule_matches.php?league_id=<?php echo $league['id']; ?>" class="btn btn-info">
                         Schedule Matches
                     </a>
-                    <a href="generate_round_robin.php?id=<?php echo $league['id']; ?>" class="btn btn-success">
-                        Generate Round Robin
-                    </a>
+
+                    <?php
+                    $curr_phase = $league['current_phase'] ?? 'round_robin';
+                    $rr_done = false;
+
+                    if ($curr_phase == 'round_robin') {
+                         // Check if matches exist
+                         $matches_count = count(array_filter($matches, function($m) {
+                             return ($m['stage'] == 'round_robin' || $m['stage'] === null);
+                         }));
+
+                         if ($matches_count == 0) {
+                             echo '<a href="generate_round_robin.php?id='.$league['id'].'" class="btn btn-success">Generate Round Robin</a>';
+                         } else {
+                             // Check if all completed
+                             $remaining = count(array_filter($matches, function($m) {
+                                 return ($m['stage'] == 'round_robin' || $m['stage'] === null) && $m['status'] != 'completed';
+                             }));
+                             if ($remaining == 0 && $matches_count > 0) {
+                                 $rr_done = true;
+                             }
+                         }
+                    } elseif ($curr_phase == 'round_robin_completed') {
+                        $rr_done = true;
+                    }
+
+                    if ($rr_done || $curr_phase == 'round_robin_completed') {
+                        echo '<a href="generate_playoffs.php?id='.$league['id'].'" class="btn btn-primary">Generate Playoffs</a>';
+                    }
+                    ?>
+
                     <a href="edit_league.php?id=<?php echo $league['id']; ?>" class="btn btn-warning">
                         Edit League
                     </a>
